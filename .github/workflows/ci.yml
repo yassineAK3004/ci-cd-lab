@@ -1,0 +1,81 @@
+name: CI/CD Pipeline
+on:
+  push:
+    branches: [main]
+  pull_request: {}
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '18'
+          cache: npm
+      - run: npm ci
+      - run: node --check app.js
+      - name: Create Build Artifact
+        run: |
+          echo "Build ID: $GITHUB_RUN_ID" > build-info.txt
+          echo "Node Version: $(node -v)" >> build-info.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: build-info
+          path: build-info.txt
+
+  test:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: build-info
+      - run: cat build-info.txt
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '18'
+          cache: npm
+      - run: npm ci
+      - name: Run tests
+        run: npm test
+      - name: Verify Secret Access
+        if: github.event_name == 'push'
+        env:
+          DEPLOY_TOKEN: ${{ secrets.DEPLOY_TOKEN }}
+        run: |
+          digest=$(printf '%s' "$DEPLOY_TOKEN" | sha256sum | cut -d ' ' -f1)
+          if [[ "$digest" != d59c31540e083af0a88ea06ea0e9156c9c599b79b8fa0acd070ac14dedeabe6f ]]; then
+            echo "DEPLOY_TOKEN absent ou incorrect"
+            exit 1
+          fi
+          echo "Secret valide"
+
+  deploy:
+    needs: test
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '18'
+          cache: npm
+      - run: npm ci
+      - name: Simulate Deployment
+        env:
+          DEPLOY_TOKEN: ${{ secrets.DEPLOY_TOKEN }}
+        run: |
+          test -n "$DEPLOY_TOKEN"
+          echo "Commit: $GITHUB_SHA" > version.txt
+          echo "Date: $(date -u)" >> version.txt
+          cat version.txt
+          echo "Simulation de deploiement terminee"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: version
+          path: version.txt
